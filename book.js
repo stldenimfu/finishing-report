@@ -17,7 +17,7 @@
 
   // ---------- one month from daily records (or history) ----------
   function monthData(state, y, mi) {
-    const C = state.config, M = C.machines.map((m) => m.name), cats = C.cats, P = C.processes, PM = C.procMachines, A = C.chemAreas;
+    const C = state.config, M = C.machines.map((m) => m.name), cats = C.cats, P = C.processes || [], PM = C.procMachines || [], A = C.chemAreas || [];
     const nd = daysIn(y, mi), days = [];
     for (let d = 1; d <= nd; d++) { const r = state.days && state.days[dayKey(y, mi, d)]; if (r) days.push({ d, r }); }
     if (!days.length) {
@@ -36,7 +36,9 @@
 
   // ---------- virtual workbook ----------
   function makeBook(state, y, mi) {
-    const C = state.config, M = C.machines.map((m) => m.name), n = M.length, cats = C.cats, K = cats.length, P = C.processes, PM = C.procMachines, A = C.chemAreas;
+    const C = state.config, M = C.machines.map((m) => m.name), n = M.length, cats = C.cats, K = cats.length, P = C.processes || [], PM = C.procMachines || [], A = C.chemAreas || [];
+    if (C.kind === "dw") return makeBookDW(state, y, mi);
+    const U = C.unit || "yds";
     const cur = monthData(state, y, mi);
     if (!cur || cur.fromHistory) throw new Error(`No daily entries for ${MONTHS[mi]} ${y} yet.`);
     const mon = (state.months && state.months[ymKey(y, mi)]) || {};
@@ -46,7 +48,7 @@
     // Setup
     put("Setup", 5, 2, C.company); put("Setup", 6, 2, C.dept || "Finishing"); put("Setup", 7, 2, `${MONTHS[mi]} ${y}`); put("Setup", 8, 2, C.note || "Mill data");
     if (C.preparedBy) { put("Setup", 4, 1, "Prepared by"); put("Setup", 4, 2, C.preparedBy); }
-    put("Setup", 9, 1, "Machine / line"); put("Setup", 9, 2, "Monthly target (yds)");
+    put("Setup", 9, 1, "Machine / line"); put("Setup", 9, 2, C.targetMonthly === false ? `Daily target (${U})` : `Monthly target (${U})`);
     C.machines.forEach((m, j) => { put("Setup", 10 + j, 1, m.name); put("Setup", 10 + j, 2, num(m.target)); });
     put("Setup", 10 + n, 1, "Number of machines"); put("Setup", 10 + n, 2, n);
     const dr = 12 + n; put("Setup", dr, 1, `Month (${y})`); put("Setup", dr, 2, "Days");
@@ -54,8 +56,8 @@
 
     // Daily
     let c = 1; put("Daily", 4, c++, "Date");
-    const pc = M.map((m) => { put("Daily", 4, c, `${m} prod (yds)`); return c++; });
-    put("Daily", 4, c++, "Total (yds)"); const smc = c; put("Daily", 4, c++, "Sample finished (yds)");
+    const pc = M.map((m) => { put("Daily", 4, c, `${m} prod (${U})`); return c++; });
+    put("Daily", 4, c++, `Total (${U})`); const smc = C.sample === false ? 0 : c; if (smc) put("Daily", 4, c++, "Sample finished (yds)");
     const blk = M.map((m) => { const st = c; put("Daily", 3, st, m); cats.forEach((k) => put("Daily", 4, c++, `${k} (h)`)); const tc = c; put("Daily", 4, c++, "Down total (h)"); return { st, tc }; });
     const rc = c; put("Daily", 4, c++, "Remarks (optional)"); const scc = c; put("Daily", 4, c++, "Source");
     cur.days.forEach(({ d, r }) => {
@@ -63,7 +65,7 @@
       put("Daily", row, 1, `${pad(d)}/${pad(mi + 1)}/${String(y).slice(2)}`);
       M.forEach((m, j) => { const v = g(r.prod, m); if (has(v)) put("Daily", row, pc[j], num(v)); });
       put("Daily", row, pc[n - 1] + 1, sum(M.map((m) => num(g(r.prod, m)))));
-      if (has(r.sample)) put("Daily", row, smc, num(r.sample));
+      if (smc && has(r.sample)) put("Daily", row, smc, num(r.sample));
       M.forEach((m, j) => { let t = 0; cats.forEach((k, ki) => { const v = g(r.dt, m, k); if (has(v) && num(v)) { put("Daily", row, blk[j].st + ki, num(v)); t += num(v); } }); put("Daily", row, blk[j].tc, +t.toFixed(2)); });
       if (r.remarks) put("Daily", row, rc, String(r.remarks)); put("Daily", row, scc, "Mill");
     });
@@ -174,12 +176,164 @@
       md.forEach((x, i) => { put("Chemicals Monthly", 5 + i, 1, MONTHS[i]); if (x) put("Chemicals Monthly", 5 + i, 2, num(x.chemKg)); });
     }
 
+    writeModules(put, state, y, mi, md, cur, M, U);
+
     // Key challenges
     put("Key Challenges", 4, 2, "Challenge");
     (mon.challenges || []).slice(0, 2).forEach((ch, i) => { if (!ch || !ch.title) return; put("Key Challenges", 5 + i, 1, pad(i + 1)); put("Key Challenges", 5 + i, 2, ch.title); (ch.points || []).slice(0, 3).forEach((p, k) => put("Key Challenges", 5 + i, 3 + k, p)); });
 
     const names = Object.keys(S);
     return { names, sheets: S, has: (s) => s in S, v: (s, rr2, cc2) => { const x = S[s]; if (!x) return null; const val = x[rr2 + ":" + cc2]; return val === undefined ? null : val; } };
+  }
+
+  // ---------- month-level modules shared by Weaving and Dyeing & Warping ----------
+  const monRec = (state, y, i) => (state.months && state.months[ymKey(y, i)]) || null;
+  const histRec = (state, y, i) => (state.history && state.history[ymKey(y, i)]) || null;
+  function wasteOf(state, y, i, bl) {           // {U, T, pct} for one waste block, or null
+    const r = monRec(state, y, i), e = r && g(r.waste, bl.title);
+    if (e) { let U = 0, T = 0; bl.machines.forEach((m) => { const x = g(e, m) || {}; U += num(x.used); T += num(x.a) + num(x.b); }); if (U) return { pct: T / U }; }
+    const h = histRec(state, y, i), v = h && g(h.waste, bl.title);
+    return has(v) ? { pct: num(v) } : null;
+  }
+  function rejOf(state, y, i, bl, prodOf) {
+    const r = monRec(state, y, i), e = r && g(r.rej, bl.title);
+    if (e) { let T = 0; bl.faults.forEach((f) => bl.machines.forEach((m) => (T += num(g(e, f, m))))); const P = sum(bl.machines.map((m) => num(prodOf(m)))); if (T && P) return T / P; }
+    const h = histRec(state, y, i), v = h && g(h.rej, bl.title);
+    return has(v) ? num(v) : null;
+  }
+  function writeModules(put, state, y, mi, md, cur, M, U) {
+    const C = state.config, mon = monRec(state, y, mi) || {};
+    const prodNow = (m) => { const j = M.indexOf(m); return j < 0 ? 0 : cur.prod[j]; };
+    // Wastage
+    let wr = 3;
+    (C.wasteBlocks || []).forEach((bl, k) => {
+      const R0 = wr;
+      put("Wastage", R0, 1, `${String.fromCharCode(65 + k)}. ${bl.title}`);
+      [bl.mLab || "Machine", bl.used || "Yarn used (kg)", bl.a || "Waste A (kg)", bl.b || "Waste B (kg)", "Total waste (kg)", "Waste %", "Standard %"].forEach((h, i) => put("Wastage", R0 + 1, 1 + i, h));
+      const e = g(mon.waste, bl.title) || {};
+      bl.machines.forEach((m, j) => { const x = g(e, m) || {}; put("Wastage", R0 + 2 + j, 1, m); ["used", "a", "b"].forEach((f, q) => { if (has(x[f])) put("Wastage", R0 + 2 + j, 2 + q, num(x[f])); }); });
+      put("Wastage", R0 + 2 + bl.machines.length, 1, bl.totalLabel || "Total"); put("Wastage", R0 + 2 + bl.machines.length, 7, num(bl.std));
+      wr = R0 + 2 + bl.machines.length + 2;
+    });
+    if ((C.wasteBlocks || []).length) {
+      const m0 = wr;
+      put("Wastage", m0, 1, `${String.fromCharCode(65 + C.wasteBlocks.length)}. Monthly waste % ${y}`); put("Wastage", m0 + 1, 1, "Month");
+      C.wasteBlocks.forEach((bl, k) => put("Wastage", m0 + 1, 2 + k, `${bl.short || bl.title} %`));
+      for (let i = 0; i < 12; i++) { put("Wastage", m0 + 2 + i, 1, MONTHS[i]); if (i < mi) C.wasteBlocks.forEach((bl, k) => { const w = wasteOf(state, y, i, bl); if (w) put("Wastage", m0 + 2 + i, 2 + k, w.pct); }); }
+    }
+    // Rejection
+    let rr = 3;
+    (C.rejBlocks || []).forEach((bl, k) => {
+      put("Rejection", rr, 1, `${String.fromCharCode(65 + k)}. ${bl.title}`);
+      put("Rejection", rr + 1, 1, "Fault"); bl.machines.forEach((m, j) => put("Rejection", rr + 1, 2 + j, `${m} (${U})`)); put("Rejection", rr + 1, 2 + bl.machines.length, `Total (${U})`);
+      const e = g(mon.rej, bl.title) || {};
+      bl.faults.forEach((f, q) => { put("Rejection", rr + 2 + q, 1, f); bl.machines.forEach((m, j) => { const v = g(e, f, m); if (has(v)) put("Rejection", rr + 2 + q, 2 + j, num(v)); }); });
+      const tr = rr + 2 + bl.faults.length;
+      put("Rejection", tr, 1, `Total rejected (${U})`); put("Rejection", tr + 1, 1, `Production (${U})`); bl.machines.forEach((m, j) => put("Rejection", tr + 1, 2 + j, prodNow(m)));
+      put("Rejection", tr + 2, 1, "Rejection %"); put("Rejection", tr + 3, 1, "Standard % (max)"); put("Rejection", tr + 3, 2 + bl.machines.length, num(bl.std));
+      rr = tr + 5;
+    });
+    if ((C.rejBlocks || []).length) {
+      put("Rejection", rr, 1, `${String.fromCharCode(65 + C.rejBlocks.length)}. Monthly rejection % ${y}`); put("Rejection", rr + 1, 1, "Month");
+      C.rejBlocks.forEach((bl, k) => put("Rejection", rr + 1, 2 + k, `${bl.short || bl.title} %`));
+      for (let i = 0; i < 12; i++) {
+        put("Rejection", rr + 2 + i, 1, MONTHS[i]);
+        if (i < mi) C.rejBlocks.forEach((bl, k) => { const x = md[i]; const v = rejOf(state, y, i, bl, (m) => { const j = M.indexOf(m); return x && j >= 0 ? x.prod[j] : 0; }); if (v !== null) put("Rejection", rr + 2 + i, 2 + k, v); });
+      }
+    }
+    // Spare parts
+    if (C.spares) {
+      put("Spare Parts", 4, 1, "Item"); ["Category", "Unit", "Qty issued", `Unit price (${C.spareCurrency || "BDT"})`, `Value (${C.spareCurrency || "BDT"})`].forEach((h, i) => put("Spare Parts", 4, 2 + i, h));
+      let q = 5; (mon.spares || []).forEach((it) => { if (!it || !it.item || !num(it.qty)) return; put("Spare Parts", q, 1, it.item); put("Spare Parts", q, 2, it.cat || "Others"); put("Spare Parts", q, 3, it.unit || "pcs"); put("Spare Parts", q, 4, num(it.qty)); put("Spare Parts", q, 5, num(it.price)); q++; });
+      put("Spare Parts", q, 1, "Total");
+      put("Spare Parts Monthly", 4, 1, "Month"); put("Spare Parts Monthly", 4, 2, `Spare parts cost (${C.spareCurrency || "BDT"})`);
+      for (let i = 0; i < 12; i++) { put("Spare Parts Monthly", 5 + i, 1, MONTHS[i]); if (i < mi) { const r = monRec(state, y, i), h = histRec(state, y, i); const v = r && r.spares ? sum(r.spares.map((it) => num(it.qty) * num(it.price))) : h && has(h.spares) ? num(h.spares) : null; if (v !== null) put("Spare Parts Monthly", 5 + i, 2, v); } }
+    }
+  }
+
+  // ---------- Dyeing & Warping (machines in groups Warping / Dyeing, metres) ----------
+  function makeBookDW(state, y, mi) {
+    const C = state.config, mach = C.machines, M = mach.map((m) => m.name), n = M.length, cats = C.cats, K = cats.length, U = C.unit || "m";
+    const W = mach.map((m, j) => (/warp/i.test(m.group) ? j : -1)).filter((j) => j >= 0), D = mach.map((m, j) => (/dye/i.test(m.group) ? j : -1)).filter((j) => j >= 0);
+    const cur = monthData(state, y, mi);
+    if (!cur || cur.fromHistory) throw new Error(`No daily entries for ${MONTHS[mi]} ${y} yet.`);
+    const mon = monRec(state, y, mi) || {};
+    const S = {}; const put = (sh, r, c, v) => { if (v === undefined || v === null || v === "") return; (S[sh] = S[sh] || {})[r + ":" + c] = v; };
+    const nW = W.length, nD = D.length, PCOL = (j) => (W.includes(j) ? 2 + W.indexOf(j) : 3 + nW + D.indexOf(j));
+    // Setup
+    put("Setup", 5, 2, C.company); put("Setup", 6, 2, C.dept || "Dyeing & Warping"); put("Setup", 7, 2, `${MONTHS[mi]} ${y}`); put("Setup", 8, 2, C.note || "Mill data");
+    if (C.preparedBy) { put("Setup", 4, 1, "Prepared by"); put("Setup", 4, 2, C.preparedBy); }
+    put("Setup", 9, 1, "Machine"); put("Setup", 9, 2, "Group"); put("Setup", 9, 3, `Daily target (${U})`); put("Setup", 9, 4, `Std speed (${U}/min)`);
+    mach.forEach((m, j) => { put("Setup", 10 + j, 1, m.name); put("Setup", 10 + j, 2, m.group); put("Setup", 10 + j, 3, num(m.target)); put("Setup", 10 + j, 4, num(m.speed)); });
+    put("Setup", 10 + n, 1, "Number of machines"); put("Setup", 10 + n, 2, n);
+    const dr = 12 + n; put("Setup", dr, 1, `Month (${y})`); put("Setup", dr, 2, "Days");
+    MONTHS.forEach((ml, i) => { put("Setup", dr + 1 + i, 1, ml); put("Setup", dr + 1 + i, 2, daysIn(y, i)); });
+    // Daily
+    put("Daily", 4, 1, "Date");
+    W.forEach((j) => put("Daily", 4, PCOL(j), `${M[j]} prod (${U})`)); put("Daily", 4, 2 + nW, `Warping total (${U})`);
+    D.forEach((j) => put("Daily", 4, PCOL(j), `${M[j]} prod (${U})`)); put("Daily", 4, 3 + nW + nD, `Dyeing total (${U})`);
+    let c = 4 + nW + nD;
+    const blk = M.map((m) => { const st = c; put("Daily", 3, st, m); cats.forEach((k) => put("Daily", 4, c++, `${k} (h)`)); const tc = c; put("Daily", 4, c++, "Down total (h)"); return { st, tc }; });
+    const rc = c; put("Daily", 4, c++, "Remarks (optional)");
+    cur.days.forEach(({ d, r }) => {
+      const row = 4 + d; put("Daily", row, 1, `${pad(d)}/${pad(mi + 1)}/${String(y).slice(2)}`);
+      M.forEach((m, j) => { const v = g(r.prod, m); if (has(v)) put("Daily", row, PCOL(j), num(v)); });
+      M.forEach((m, j) => { let t = 0; cats.forEach((k, ki) => { const v = g(r.dt, m, k); if (has(v) && num(v)) { put("Daily", row, blk[j].st + ki, num(v)); t += num(v); } }); put("Daily", row, blk[j].tc, +t.toFixed(2)); });
+      if (r.remarks) put("Daily", row, rc, String(r.remarks));
+    });
+    // Month Downtime
+    put("Month Downtime", 4, 1, "Machine"); put("Month Downtime", 4, 2, "Group"); put("Month Downtime", 4, 3, `Production (${U})`);
+    cats.forEach((k, ki) => put("Month Downtime", 4, 4 + ki, `${k} (h)`)); put("Month Downtime", 4, 4 + K, "Total downtime (h)");
+    M.forEach((m, j) => { put("Month Downtime", 5 + j, 1, m); put("Month Downtime", 5 + j, 2, mach[j].group); put("Month Downtime", 5 + j, 3, cur.prod[j]); cats.forEach((_, ki) => put("Month Downtime", 5 + j, 4 + ki, +cur.catsByM[j][ki].toFixed(2))); });
+    // months
+    const md = []; for (let i = 0; i < mi; i++) md.push(monthData(state, y, i)); md.push(cur);
+    put("Monthly Production", 4, 1, "Month"); M.forEach((m, j) => put("Monthly Production", 4, PCOL(j), `${m} (${U})`));
+    put("Monthly Downtime", 4, 1, "Month"); cats.forEach((k, ki) => put("Monthly Downtime", 4, 2 + ki, k));
+    md.forEach((x, i) => { put("Monthly Production", 5 + i, 1, MONTHS[i]); put("Monthly Downtime", 5 + i, 1, MONTHS[i]); if (!x) return; M.forEach((_, j) => put("Monthly Production", 5 + i, PCOL(j), x.prod[j])); cats.forEach((_, ki) => put("Monthly Downtime", 5 + i, 2 + ki, +num(x.cats[ki]).toFixed(2))); });
+    // KPIs
+    let r = 7;
+    (C.kpis || []).forEach((k) => {
+      put("Summary", r, 1, k.name); put("Summary", r, 2, k.rule); if (has(k.std)) put("Summary", r, 3, num(k.std)); put("Summary", r, 7, k.fmt || "p1");
+      if (k.kind === "manual") { const mv = g(mon.kpi, k.name); if (has(mv)) put("Summary", r, 4, num(mv)); }
+      r++;
+    });
+    put("Summary", r, 1, "KPIs met");
+    // Production info (dyeing machines)
+    if ((C.infoLabels || []).length) {
+      put("Production Info", 4, 1, "Item"); D.forEach((j, k) => put("Production Info", 4, 2 + k, M[j]));
+      C.infoLabels.forEach((l, q) => { put("Production Info", 5 + q, 1, l); D.forEach((j, k) => { const v = g(mon.info, l, M[j]); if (has(v)) put("Production Info", 5 + q, 2 + k, num(v)); }); });
+    }
+    writeModules(put, state, y, mi, md, cur, M, U);
+    // Yearly + best + last 12 (warping and dyeing)
+    const yrs = []; for (let yy = y - 6; yy < y; yy++) { const cfg = (C.yearly || []).find((x) => +x.year === yy); if (cfg) yrs.push(cfg); }
+    yrs.slice(-6).forEach((x, i) => { put("Yearly Overview", 5 + i, 1, +x.year); put("Yearly Overview", 5 + i, 2, num(x.w)); put("Yearly Overview", 5 + i, 3, num(x.d)); put("Yearly Overview", 5 + i, 4, num(x.high)); put("Yearly Overview", 5 + i, 5, num(x.avg)); put("Yearly Overview", 5 + i, 6, x.remark || ""); });
+    for (let k = 11, row = 5; k >= 0; k--, row++) {
+      let yy = y, ii = mi - k; while (ii < 0) { ii += 12; yy--; }
+      const x = yy === y && ii === mi ? cur : monthData(state, yy, ii), h = histRec(state, yy, ii);
+      const wv = x && !x.fromHistory ? sum(W.map((j) => x.prod[j])) : x ? sum(W.map((j) => x.prod[j])) || num(h && h.w) : 0;
+      const dv = x && !x.fromHistory ? sum(D.map((j) => x.prod[j])) : x ? sum(D.map((j) => x.prod[j])) || num(h && h.d) : 0;
+      put("Last 12 Months", row, 1, `${MSHORT[ii]}'${String(yy).slice(2)}`); put("Last 12 Months", row, 2, wv); put("Last 12 Months", row, 3, dv);
+    }
+    // Chemicals (month entry per dyeing machine, kg; std per 1000 m)
+    if ((C.chems || []).length) {
+      put("Chemicals", 4, 1, "Chemical"); put("Chemicals", 4, 2, `Std (kg/1000 ${U})`); D.forEach((j, k) => put("Chemicals", 4, 3 + k, `${M[j]} (kg)`));
+      C.chems.forEach((ch, q) => { put("Chemicals", 5 + q, 1, ch.name); put("Chemicals", 5 + q, 2, num(ch.std)); D.forEach((j, k) => { const v = g(mon.chem, ch.name, M[j]); put("Chemicals", 5 + q, 3 + k, num(v)); }); });
+      put("Chemicals", 5 + C.chems.length, 1, "Total");
+      const heads = (C.chemHeads && C.chemHeads.length === 7) ? C.chemHeads : C.chems.slice(0, 6).map((x) => x.name).concat(["Other chemicals"]);
+      put("Chemicals Monthly", 4, 1, "Month"); heads.forEach((h, k) => put("Chemicals Monthly", 4, 2 + k, h));
+      for (let i = 0; i < mi; i++) {
+        put("Chemicals Monthly", 5 + i, 1, MONTHS[i]);
+        const rec = monRec(state, y, i), h = histRec(state, y, i);
+        let vals = null;
+        if (rec && rec.chem) { const tot = C.chems.map((ch) => sum(D.map((j) => num(g(rec.chem, ch.name, M[j]))))); vals = tot.slice(0, 6).concat([sum(tot.slice(6))]); }
+        else if (h && h.chemHeads) vals = heads.map((hd) => num(g(h.chemHeads, hd)));
+        if (vals) vals.forEach((v, k) => put("Chemicals Monthly", 5 + i, 2 + k, v));
+      }
+    }
+    put("Key Challenges", 4, 2, "Challenge");
+    (mon.challenges || []).slice(0, 2).forEach((ch, i) => { if (!ch || !ch.title) return; put("Key Challenges", 5 + i, 1, pad(i + 1)); put("Key Challenges", 5 + i, 2, ch.title); (ch.points || []).slice(0, 3).forEach((p, k) => put("Key Challenges", 5 + i, 3 + k, p)); });
+    const names = Object.keys(S);
+    return { names, sheets: S, has: (s) => s in S, v: (s, r2, c2) => { const x = S[s]; if (!x) return null; const val = x[r2 + ":" + c2]; return val === undefined ? null : val; } };
   }
 
   // ---------- simple .xlsx writer (values only), so the data can be kept or dropped on the Report Builder ----------
@@ -219,7 +373,11 @@
     const timing = `<p:timing><p:tnLst><p:par><p:cTn id="1" dur="indefinite" restart="never" nodeType="tmRoot"><p:childTnLst><p:seq concurrent="1" nextAc="seek"><p:cTn id="2" dur="indefinite" nodeType="mainSeq"><p:childTnLst><p:par><p:cTn id="3" fill="hold"><p:stCondLst><p:cond delay="indefinite"/><p:cond evt="onBegin" delay="0"><p:tn val="2"/></p:cond></p:stCondLst><p:childTnLst><p:par><p:cTn id="4" fill="hold"><p:stCondLst><p:cond delay="0"/></p:stCondLst><p:childTnLst><p:par><p:cTn id="5" presetID="1" presetClass="mediacall" presetSubtype="0" fill="hold" nodeType="afterEffect"><p:stCondLst><p:cond delay="0"/></p:stCondLst><p:childTnLst><p:cmd type="call" cmd="playFrom(0.0)"><p:cBhvr><p:cTn id="6" dur="indefinite" fill="hold"/><p:tgtEl><p:spTgt spid="900"/></p:tgtEl></p:cBhvr></p:cmd></p:childTnLst></p:cTn></p:par></p:childTnLst></p:cTn></p:par></p:childTnLst></p:cTn></p:par></p:childTnLst></p:cTn><p:prevCondLst><p:cond evt="onPrev" delay="0"><p:tgtEl><p:sldTgt/></p:tgtEl></p:cond></p:prevCondLst><p:nextCondLst><p:cond evt="onNext" delay="0"><p:tgtEl><p:sldTgt/></p:tgtEl></p:cond></p:nextCondLst></p:seq><p:video><p:cMediaNode vol="80000" mute="1"><p:cTn id="7" repeatCount="indefinite" fill="hold" display="0"><p:stCondLst><p:cond delay="indefinite"/></p:stCondLst></p:cTn><p:tgtEl><p:spTgt spid="900"/></p:tgtEl></p:cMediaNode></p:video></p:childTnLst></p:cTn></p:par></p:tnLst></p:timing>`;
     sx = sx.replace(/<p:timing>[\s\S]*?<\/p:timing>/, "").replace("</p:clrMapOvr>", "</p:clrMapOvr>" + timing);
     zip.file("ppt/slides/slide1.xml", sx);
-    return zip.generateAsync({ type: "uint8array", mimeType: "application/vnd.openxmlformats-officedocument.presentationml.presentation" });
+    // repack the way PowerPoint writes files: [Content_Types].xml first, no folder entries, everything compressed
+    const out = new JSZip(), names = Object.keys(zip.files).filter((n) => !zip.files[n].dir);
+    names.sort((a2, b2) => (a2 === "[Content_Types].xml" ? -1 : b2 === "[Content_Types].xml" ? 1 : 0));
+    for (const n of names) out.file(n, await zip.file(n).async("uint8array"), { createFolders: false });
+    return out.generateAsync({ type: "uint8array", compression: "DEFLATE", compressionOptions: { level: 6 }, mimeType: "application/vnd.openxmlformats-officedocument.presentationml.presentation" });
   }
 
   const api = { addCoverVideo, MONTHS, MSHORT, sk, num, has, ymKey, dayKey, daysIn, monthData, makeBook, toXlsx, SHEET_ORDER: ["Setup", "Summary", "Daily", "Month Downtime", "Monthly Production", "Monthly Downtime", "Yearly Overview", "Last 12 Months", "Processing Daily", "Processing", "Chemicals", "Chemicals Monthly", "Key Challenges"] };
