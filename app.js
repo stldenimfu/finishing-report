@@ -100,7 +100,18 @@
   const prevOrThisMonth = () => { const t = new Date(); if (t.getDate() <= 5) t.setMonth(t.getMonth() - 1); return `${t.getFullYear()}-${pad(t.getMonth() + 1)}`; };
 
   $("lbtn").onclick = async () => { $("lerr").textContent = ""; try { await Store.signIn($("lemail").value.trim(), $("lpass").value); } catch (e) { $("lerr").textContent = /password|credential|user/i.test(e.code || e.message) ? "Wrong email or password." : e.message; } };
-  $("lshow").onclick = () => { const p = $("lpass"), show = p.type === "password"; p.type = show ? "text" : "password"; $("lshow").textContent = show ? "Hide" : "Show"; $("lshow").setAttribute("aria-label", show ? "Hide password" : "Show password"); p.focus(); };
+  // ---- install as an app (phone / computer)
+  if ("serviceWorker" in navigator && location.protocol !== "file:") navigator.serviceWorker.register("sw.js").catch(() => {});
+  let instEvt = null;
+  const standalone = () => matchMedia("(display-mode: standalone)").matches || navigator.standalone;
+  const isIOS = /iphone|ipad|ipod/i.test(navigator.userAgent);
+  addEventListener("beforeinstallprompt", (e) => { e.preventDefault(); instEvt = e; $("install").hidden = false; });
+  if (isIOS && !standalone()) $("install").hidden = false;
+  addEventListener("appinstalled", () => { $("install").hidden = true; toast("App installed – open it from your home screen"); });
+  $("install").onclick = async () => {
+    if (instEvt) { instEvt.prompt(); await instEvt.userChoice; instEvt = null; $("install").hidden = true; return; }
+    if (isIOS) toast("On iPhone: tap the Share button ⬆ in Safari, then “Add to Home Screen”.");
+  };
   $("lpass").onkeydown = (e) => { if (e.key === "Enter") $("lbtn").click(); };
   $("logout").onclick = () => Store.signOut();
 

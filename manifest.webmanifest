@@ -1,0 +1,16 @@
+{
+  "name": "Production Reports – Salek Textile",
+  "short_name": "Production",
+  "description": "Daily production entry and monthly report decks – Salek Textile Ltd (Fabric Unit)",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#F3F1EC",
+  "theme_color": "#14213D",
+  "icons": [
+    { "src": "img/icons/icon-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "img/icons/icon-512.png", "sizes": "512x512", "type": "image/png" },
+    { "src": "img/icons/maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ]
+}

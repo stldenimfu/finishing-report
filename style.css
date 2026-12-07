@@ -74,6 +74,11 @@ ul.checks li.bad::before{content:"! "}
 .kv b{display:block;font-size:1.05rem;color:#111827}
 .lockline{background:#eef2ff;color:#3730a3;border-radius:8px;padding:8px 12px;font-weight:600}
 
-.pwrap{display:flex;gap:6px;align-items:center}
-.pwrap input{flex:1;min-width:0}
-.pwrap button{white-space:nowrap}
+[hidden]{display:none !important}
+.pwrap{position:relative;margin:4px 0 12px}
+.pwrap input{display:block;width:100%;padding-right:48px;box-sizing:border-box}
+.eyebtn{position:absolute;right:4px;top:50%;transform:translateY(-50%);background:none;border:0;padding:6px 8px;color:var(--muted);cursor:pointer;line-height:0;border-radius:6px}
+.eyebtn:hover{color:var(--navy);background:#f1f1ef}
+.eyebtn .eye-shut{display:none}
+.eyebtn.on .eye-open{display:none}
+.eyebtn.on .eye-shut{display:inline}
