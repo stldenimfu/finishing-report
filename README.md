@@ -1,4 +1,4 @@
-# Finishing Production – online data entry and monthly PowerPoint
+# Production Reports – Finishing, Dyeing & Warping, Weaving
 
 Staff sign in, type the day's figures on a phone or computer, and anyone signed in can download the month's PowerPoint (same design as the Report Builder) or an Excel copy of the data.
 
@@ -45,3 +45,15 @@ Then press **Save day**. A day can be opened and corrected at any time.
 - **Month** tab: shows which days are missing (tap a day to open it). Type the changeovers and remarks, the rejection yards, any manual KPI and the key challenges, then press **Save month items**.
 - **Report** tab: pick the month and press **Download PowerPoint**. **Download Excel** gives a copy of the data, which also works on the Report Builder page.
 - **Settings** tab (you only): targets, chemical prices, chemical standards, changeover and KPI standards.
+
+## Departments and access (administrator)
+- Pick the department at the top right. For a department marked "(not set up)", open **Settings** and press **Create**. Then set machine names, targets and standards.
+- **Settings › Users and departments:** tick which departments each person may enter data for. Everyone signed in can view and download reports.
+- **Past months** tab: type monthly totals for months that weren't entered day by day, so trend and year-to-date slides are complete.
+
+## Data safety (version 8)
+- **Review and save**: every save opens a check screen; changed boxes are highlighted with the old value.
+- **Two people on one day**: only the boxes you changed are saved. If someone else changed the *same* box after you opened the day, nothing is saved and you are told who did it. Different boxes are merged.
+- **History**: the History button on Daily entry shows every change and can restore an earlier version.
+- **Month check and final submit** (Month tab): missing days, >24 h downtime, days without production; the administrator locks the month after the final check. Locked months cannot be changed by anyone (enforced by the database rules) until unlocked.
+- **Backup** (Settings): downloads everything for the department as one file.

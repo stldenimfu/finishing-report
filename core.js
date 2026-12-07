@@ -290,7 +290,68 @@
     d.challenges = [];
     if (b.has("Key Challenges")) for (let r = 5; r <= 6; r++) { const t = b.v("Key Challenges", r, 2); if (!t) continue; d.challenges.push([String(t), [3, 4, 5].map((c) => b.v("Key Challenges", r, c)).filter((x) => x).map(String)]); }
     d.waste = readWaste(b, mi, warn); d.rej = readRej(b, mi, warn);
+    readLoss(b, d, warn);
     return { d, warn };
+  }
+
+  // ---------------- losses, processing cost and rejection by month (optional sheets) ----------------
+  function readLoss(b, d, warn) {
+    const T2 = (x) => (x === null || x === undefined ? "" : String(x).trim()), sumA = (a) => a.reduce((x, y) => x + (y || 0), 0);
+    if (b.has("Loss Inputs")) {
+      const li = []; for (let r = 4; r < 60; r++) { const l = T2(b.v("Loss Inputs", r, 1)); if (l) li.push([l, b.v("Loss Inputs", r, 2)]); }
+      const find = (re) => { const x = li.find(([l]) => re.test(l)); return x ? x[1] : null; };
+      const price = nz(find(/^Fabric price/i)), rFin = nz(find(/^Hourly production.*finishing/i)), rDes = nz(find(/^Hourly production.*desize/i));
+      const rate = (m) => (/desize|process/i.test(m) ? rDes : rFin);
+      const bI = d.cats.map((c, k) => (/^(mechanical|electrical|utility)$/i.test(c) ? k : -1)).filter((k) => k >= 0);
+      const lm = d.machines.map((m, j) => ({ name: m, cats: bI.map((k) => d.oct.cat[j][k]) }));
+      (d.procMachines || []).filter((m) => !/stenter/i.test(m.name)).forEach((m) => lm.push({ name: m.name, cats: bI.map((k) => m.cats[k]) }));
+      lm.forEach((m) => { m.hours = sumA(m.cats); m.rate = rate(m.name); const st = find(new RegExp("^Breakdown stops.*" + m.name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "i")); m.stops = isNum(st) ? st : null; m.lostYds = m.hours * m.rate; m.lostUsd = m.lostYds * price; });
+      const chg = (d.chg || []).map((c) => { const ex = c.std !== null ? Math.max(0, c.avg - c.std) : null, exH = ex !== null ? (ex * c.n) / 60 : null, r = rate(c.area); return { ...c, exMin: ex, exH, rate: r, lostYds: exH !== null ? exH * r : null, lostUsd: exH !== null ? exH * r * price : null }; });
+      if (!price) warn.push("Loss Inputs: no fabric price – the loss slides show hours and yards only.");
+      d.loss = { price, rFin, rDes, bcats: bI.map((k) => d.cats[k]), machines: lm, chg };
+    }
+    if (b.has("Chemical Cost Monthly")) {
+      const procs = []; for (let c = 2; c < 30; c += 2) { const h = T2(b.v("Chemical Cost Monthly", 4, c)).replace(/\s*\(USD\)\s*$/i, ""); if (!h) break; procs.push({ name: h, c }); }
+      const rows = MONTHS.map((_, i) => ({ m: i, cost: procs.map((p) => b.v("Chemical Cost Monthly", 5 + i, p.c)), yds: procs.map((p) => b.v("Chemical Cost Monthly", 5 + i, p.c + 1)) }));
+      if (procs.length) d.costMonthly = { procs: procs.map((p) => p.name), rows };
+    }
+    if (b.has("Rejection Monthly")) {
+      const rows = []; for (let i = 0; i < 12; i++) { const r = 5 + i, prod = b.v("Rejection Monthly", r, 2), rj = b.v("Rejection Monthly", r, 3), pc = b.v("Rejection Monthly", r, 4), pr = b.v("Rejection Monthly", r, 5); const p = isNum(rj) && isNum(prod) && prod ? rj / prod : isNum(pc) ? pc : null; if (p === null) continue; rows.push({ m: i, prod: isNum(prod) ? prod : null, rej: isNum(rj) ? rj : isNum(pc) && isNum(prod) ? pc * prod : null, est: !isNum(rj), pct: p, price: isNum(pr) && pr ? pr : null }); }
+      if (rows.length) d.rejMonthly = rows;
+    }
+  }
+
+  // ---------------- re-order / drop slides of a finished deck by their titles ----------------
+  const FIN_PLAN = {
+    order: [/^KPIs against standard/i, /^Production by sanforizing range/i, /^Daily production/i, /^Monthly production,/i, /^Processing production/i, /^Machine wise production/i, /^Breakdown loss/i, /^Changeover time above/i, /^Processing chemical cost/i, /^Finished fabric rejection by month/i, "*", /^Key challenges/i],
+    drop: [/downtime by category/i, /back-process downtime/i, /chemical consumption/i],
+    plainEyebrows: true,
+  };
+  async function arrangeDeck(bytes, JSZip, plan) {
+    const zip = await JSZip.loadAsync(bytes);
+    let pres = await zip.file("ppt/presentation.xml").async("string"), prels = await zip.file("ppt/_rels/presentation.xml.rels").async("string"), ct = await zip.file("[Content_Types].xml").async("string");
+    const relT = {}; for (const m of prels.matchAll(/<Relationship Id="(rId\d+)"[^>]*?Target="([^"]+)"/g)) relT[m[1]] = m[2];
+    const ids = [...pres.matchAll(/<p:sldId id="(\d+)" r:id="(rId\d+)"\/>/g)].map((m) => ({ tag: m[0], id: m[1], rid: m[2], path: "ppt/" + relT[m[2]].replace(/^\//, "").replace(/^ppt\//, "") }));
+    const txt = (x) => [...x.matchAll(/<a:t>([^<]*)<\/a:t>/g)].map((m) => m[1]).join("");
+    for (const sl of ids) { const x = await zip.file(sl.path).async("string"); const i = x.search(/type="title"/); sl.title = i < 0 ? "" : txt(x.slice(i, x.indexOf("</p:sp>", i))).replace(/&amp;/g, "&"); }
+    const keep = ids.filter((sl, i) => i === 0 || !plan.drop.some((rx) => rx.test(sl.title))), drop = ids.filter((sl) => !keep.includes(sl));
+    const placed = [keep[0]], rest = keep.slice(1);
+    const take = (rx) => rest.filter((sl) => !placed.includes(sl) && rx.test(sl.title)).forEach((sl) => placed.push(sl));
+    plan.order.forEach((rx) => { if (rx === "*") rest.filter((sl) => !placed.includes(sl) && !plan.order.some((r2) => r2 !== "*" && r2.test(sl.title))).forEach((sl) => placed.push(sl)); else take(rx); });
+    rest.filter((sl) => !placed.includes(sl)).forEach((sl) => placed.push(sl));
+    pres = pres.replace(/<p:sldIdLst>[\s\S]*?<\/p:sldIdLst>/, "<p:sldIdLst>" + placed.map((sl) => sl.tag).join("") + "</p:sldIdLst>");
+    pres = pres.replace(/<p:ext uri="\{521415D9-36F7-43E2-AB2F-B90AF26B5E84\}">[\s\S]*?<\/p:ext>/, "");
+    for (const sl of drop) {
+      prels = prels.replace(new RegExp(`<Relationship Id="${sl.rid}"[^>]*/>`), "");
+      const rp = sl.path.replace(/slides\/(slide\d+\.xml)$/, "slides/_rels/$1.rels"), rf = zip.file(rp);
+      if (rf) { const rx = await rf.async("string"); const nm = /notesSlides\/(notesSlide\d+\.xml)/.exec(rx); if (nm) { zip.remove("ppt/notesSlides/" + nm[1]); zip.remove("ppt/notesSlides/_rels/" + nm[1] + ".rels"); ct = ct.replace(new RegExp(`<Override PartName="/ppt/notesSlides/${nm[1]}"[^>]*/>`), ""); } zip.remove(rp); }
+      zip.remove(sl.path); ct = ct.replace(new RegExp(`<Override PartName="/${sl.path}"[^>]*/>`), "");
+    }
+    if (plan.plainEyebrows) for (const sl of placed.slice(1)) { const x = await zip.file(sl.path).async("string"); zip.file(sl.path, x.replace(/<a:t>\d\d · /, "<a:t>")); }
+    zip.file("ppt/presentation.xml", pres); zip.file("ppt/_rels/presentation.xml.rels", prels); zip.file("[Content_Types].xml", ct);
+    const out = new JSZip(), names = Object.keys(zip.files).filter((n) => !zip.files[n].dir).sort((a, b) => (a === "[Content_Types].xml" ? -1 : b === "[Content_Types].xml" ? 1 : 0));
+    for (const n of names) out.file(n, await zip.file(n).async("uint8array"), { createFolders: false });
+    return out.generateAsync({ type: "uint8array", compression: "DEFLATE", compressionOptions: { level: 6 } });
   }
 
   // ---------------- deck ----------------
@@ -748,7 +809,7 @@
     const kr = [[hdr("KPI"), hdr("Standard", "right"), hdr(ML, "right"), hdr("Variance", "right"), hdr("Status")]];
     d.kpis.forEach((k, i) => { const [st, ac, va] = fmtK(k), b2 = band(i); kr.push([{ text: k.kpi, options: b2 }, { text: k.kpi === "Production achievement" ? "100%" : `${k.rule} ${st}`, options: { ...b2, align: "right" } }, { text: ac, options: { ...b2, align: "right" } }, { text: va, options: { ...b2, align: "right" } }, { text: k.met ? "Met" : "Below", options: { ...b2, bold: true, color: k.met ? C.accent1 : C.accent3 } }]); });
     s.addTable(kr, tOpts({ w: 8.4, colW: [3.8, 1.2, 1.1, 1.3, 1.0], rowH: d.kpis.length > 8 ? 0.46 : 0.5, fontSize: 14 }));
-    if (d.chg.length) {
+    if (d.chg.length && !d.loss) {
       const ky = TOP + (d.kpis.length + 1) * (d.kpis.length > 8 ? 0.46 : 0.5) + 0.4, anyStd = d.chg.some((c) => c.std !== null);
       s.addText("Changeovers", { x: MX, y: ky, w: 8.4, h: 0.32, fontSize: 14, bold: true, color: C.text1, isTextBox: true, margin: 0 });
       const ct = [[hdr("Area"), hdr("No.", "right"), hdr("Process change (h)", "right"), hdr("Average (min)", "right"), hdr("Standard (min)", "right"), hdr("Status"), ...(d.chg.some((c) => c.rem) ? [hdr("Remarks")] : [])]];
@@ -1042,6 +1103,57 @@
     }
     }
 
+    // Losses, processing cost and rejection (Finishing, when the sheets are there)
+    if (d.loss || d.costMonthly || d.rejMonthly) {
+      pres.addSection({ title: "Losses & cost" });
+      const sumA = (a) => a.reduce((x, y) => x + (y || 0), 0), usd = (x) => `USD ${num(x)}`;
+      if (d.loss) {
+        const L = d.loss, LM = L.machines, tH = sumA(LM.map((m) => m.hours)), tY = sumA(LM.map((m) => m.lostYds)), tU = sumA(LM.map((m) => m.lostUsd)), anyS = LM.some((m) => m.stops !== null), tS = sumA(LM.map((m) => m.stops || 0));
+        s = content("Losses & cost", "Losses & cost", `Breakdown loss by machine, ${ML}`);
+        const bt = [[hdr("Machine"), ...L.bcats.map((c) => hdr(`${c.slice(0, 4)}. h`, "right")), hdr("Total h", "right"), hdr("Stops", "right"), hdr("h per stop", "right"), hdr("Rate yds/h", "right"), hdr("Lost yds", "right"), hdr("Loss USD", "right")]];
+        LM.forEach((m, i) => { const b2 = band(i); bt.push([{ text: m.name, options: { ...b2, bold: true } }, ...m.cats.map((v) => ({ text: num(v, 1), options: { ...b2, align: "right" } })), ...[num(m.hours, 1), m.stops !== null ? num(m.stops) : "–", m.stops ? num(m.hours / m.stops, 2) : "–", num(m.rate), num(m.lostYds), L.price ? num(m.lostUsd) : "–"].map((v, k) => ({ text: v, options: { ...b2, align: "right", ...(k === 0 || k === 5 ? { bold: true } : {}), ...(k === 5 ? { color: C.accent3 } : {}) } }))]); });
+        bt.push([{ text: "Total", options: totRow }, ...L.bcats.map((_, k) => ({ text: num(sumA(LM.map((m) => m.cats[k])), 1), options: { ...totRow, align: "right" } })), ...[num(tH, 1), anyS ? num(tS) : "–", anyS && tS ? num(tH / tS, 2) : "–", "", num(tY), L.price ? num(tU) : "–"].map((v) => ({ text: v, options: { ...totRow, align: "right" } }))]);
+        s.addTable(bt, tOpts({ colW: [2.1, ...L.bcats.map(() => 1.1), 1.0, 0.8, 1.0, 1.05, 1.3, 1.53], rowH: 0.45, fontSize: 12.5 }));
+        const cy = TOP + 0.45 * bt.length + 0.35;
+        s.addChart(pres.charts.BAR, L.bcats.map((c, k) => ({ name: c, labels: LM.map((m) => m.name), values: LM.map((m) => +m.cats[k].toFixed(1)) })), { ...cb, x: MX, y: cy, w: 7.6, h: 6.85 - cy, barDir: "bar", barGrouping: "stacked", barGapWidthPct: 45, chartColors: [HEX.accent1, HEX.accent2, HEX.accent3], catAxisOrientation: "maxMin", showLegend: true, legendPos: "r", valAxisLabelFormatCode: "0", objectName: "Breakdown hours chart" });
+        const cw2 = (CW - 7.8) / 2;
+        [[`${num(tH, 1)} h`, `Breakdown hours${anyS ? ` · ${num(tS)} stops` : ""}`, true], [L.price ? usd(tU) : `${num(tY)} yds`, L.price ? `${num(tY)} yds not produced at USD ${num(L.price, 2)}/yd` : "Production lost", false]].forEach(([big, sm, dark], i) => { const x = MX + 7.8 + i * (cw2 + 0.0) + (i ? 0.15 : 0); card(s, x, cy, cw2 - 0.08, 6.85 - cy, dark, `Breakdown card ${i + 1}`); s.addText([{ text: big, options: { fontSize: 22, bold: true, color: dark ? C.background1 : C.text1, breakLine: true } }, { text: sm, options: { fontSize: 12, color: dark ? "BFC9DA" : C.accent5 } }], { x: x + 0.15, y: cy + 0.1, w: cw2 - 0.38, h: 6.65 - cy, isTextBox: true, margin: 0, valign: "middle" }); });
+        if (L.chg.length) {
+          const CG = L.chg, eH = sumA(CG.map((c) => c.exH || 0)), eY = sumA(CG.map((c) => c.lostYds || 0)), eU = sumA(CG.map((c) => c.lostUsd || 0));
+          s = content("Losses & cost", "Losses & cost", `Changeover time above standard, ${ML}`);
+          const ct = [[hdr("Area"), hdr("No.", "right"), hdr("Total h", "right"), hdr("Avg min", "right"), hdr("Std min", "right"), hdr("Extra min each", "right"), hdr("Extra h", "right"), hdr("Rate yds/h", "right"), hdr("Lost yds", "right"), hdr("Loss USD", "right")]];
+          CG.forEach((c, i) => { const b2 = band(i), over = c.exMin > 0; ct.push([{ text: c.area, options: { ...b2, bold: true } }, ...[num(c.n), num(c.h, 1), num(c.avg, 0), c.std !== null ? num(c.std, 0) : "–", c.exMin !== null ? num(c.exMin, 0) : "–", c.exH !== null ? num(c.exH, 1) : "–", num(c.rate), c.lostYds !== null ? num(c.lostYds) : "–", c.lostUsd !== null && L.price ? num(c.lostUsd) : "–"].map((v, k) => ({ text: v, options: { ...b2, align: "right", ...(k >= 4 && k !== 6 ? { bold: true, color: over ? C.accent3 : C.accent1 } : {}) } }))]); });
+          ct.push([{ text: "Total", options: totRow }, ...["", "", "", "", "", num(eH, 1), "", num(eY), L.price ? num(eU) : "–"].map((v) => ({ text: v, options: { ...totRow, align: "right" } }))]);
+          s.addTable(ct, tOpts({ colW: [2.85, 1.05, 0.85, 0.85, 0.85, 1.05, 0.85, 1.0, 1.3, 1.48], rowH: 0.5, fontSize: 12.5 }));
+          const cy2 = TOP + 0.5 * ct.length + 0.35;
+          s.addChart(pres.charts.BAR, [{ name: "Average min", labels: CG.map((c) => c.area.split(" (")[0]), values: CG.map((c) => Math.round(c.avg)) }, { name: "Standard min", labels: CG.map((c) => c.area.split(" (")[0]), values: CG.map((c) => c.std || 0) }], { ...cb, x: MX, y: cy2, w: 7.6, h: 6.85 - cy2, barDir: "col", barGapWidthPct: 60, chartColors: [HEX.accent3, HEX.accent4], showValue: true, dataLabelPosition: "outEnd", showLegend: true, legendPos: "r", valAxisLabelFormatCode: "0", objectName: "Changeover chart" });
+          card(s, MX + 7.8, cy2, CW - 7.8, 6.85 - cy2, true, "Changeover loss card");
+          s.addText([{ text: L.price ? usd(eU) : `${num(eY)} yds`, options: { fontSize: 24, bold: true, color: C.background1, breakLine: true } }, { text: `${num(eH, 1)} h above standard · ${num(eY)} yds not produced`, options: { fontSize: 12, color: "BFC9DA", breakLine: true } }, ...CG.filter((c) => c.rem).map((c) => ({ text: `${c.area.split(" (")[0]}: ${c.rem}`, options: { fontSize: 12, color: "BFC9DA", breakLine: true } }))], { x: MX + 8.0, y: cy2 + 0.1, w: CW - 8.2, h: 6.65 - cy2, isTextBox: true, margin: 0, valign: "middle" });
+        }
+      }
+      if (d.costMonthly) {
+        const CM = d.costMonthly, P = CM.procs, short = (p) => p.replace(/\s*\(.*\)/, "");
+        s = content("Losses & cost", "Losses & cost", `Processing chemical cost by month, ${d.year}`);
+        const h2 = [hdr("Month"), ...P.flatMap((p) => [hdr(`${short(p)} USD`, "right"), hdr("USD/yd", "right")]), hdr("Total USD", "right")], t2 = [h2];
+        CM.rows.forEach((r, i) => { const b2 = band(i), tot = sumA(r.cost.map(nz)); t2.push([{ text: MONTHS[r.m], options: { ...b2, bold: true } }, ...P.flatMap((_, k) => [{ text: nz(r.cost[k]) ? num(r.cost[k]) : "–", options: { ...b2, align: "right" } }, { text: nz(r.cost[k]) && nz(r.yds[k]) ? num(r.cost[k] / r.yds[k], 4) : "–", options: { ...b2, align: "right", color: C.accent1 } }]), { text: tot ? num(tot) : "–", options: { ...b2, align: "right", bold: true } }]); });
+        const cT = P.map((_, k) => sumA(CM.rows.map((r) => nz(r.cost[k])))), yT = P.map((_, k) => sumA(CM.rows.filter((r) => nz(r.cost[k])).map((r) => nz(r.yds[k]))));
+        t2.push([{ text: "Total", options: totRow }, ...P.flatMap((_, k) => [{ text: cT[k] ? num(cT[k]) : "–", options: { ...totRow, align: "right" } }, { text: cT[k] && yT[k] ? num(cT[k] / yT[k], 4) : "–", options: { ...totRow, align: "right" } }]), { text: num(sumA(cT)), options: { ...totRow, align: "right" } }]);
+        const pw = (CW - 1.35 - 1.25) / P.length;
+        s.addTable(t2, tOpts({ colW: [1.35, ...P.flatMap(() => [pw * 0.56, pw * 0.44]), 1.25], rowH: 0.375, fontSize: 11 }));
+      }
+      if (d.rejMonthly) {
+        const R = d.rejMonthly, cost = (r) => (r.rej !== null && r.price ? r.rej * r.price : null);
+        s = content("Losses & cost", "Losses & cost", `Finished fabric rejection by month, ${d.year}`);
+        const rt = [[hdr("Month"), hdr("Production yds", "right"), hdr("Rejected yds", "right"), hdr("Rejection %", "right"), hdr("USD/yd", "right"), hdr("Cost USD", "right")]];
+        for (let m = 0; m < 12; m++) { const r = R.find((x) => x.m === m), b2 = band(m), c2 = r ? cost(r) : null; rt.push([{ text: MONTHS[m], options: { ...b2, bold: true } }, ...[r && r.prod ? num(r.prod) : "–", r && r.rej !== null ? (r.est ? "≈ " : "") + num(r.rej) : "–", r ? pct(r.pct, 2) : "–", r && r.price ? num(r.price, 2) : "–", c2 !== null ? num(c2) : "–"].map((v, k) => ({ text: v, options: { ...b2, align: "right", ...(k === 2 ? { bold: true, color: C.accent1 } : k === 4 ? { bold: true, color: C.accent3 } : {}) } }))]); }
+        const RR = R.filter((r) => !r.est && r.prod), Pt = sumA(RR.map((r) => r.prod)), Jt = sumA(RR.map((r) => r.rej)), Ct = sumA(R.map((r) => cost(r) || 0));
+        rt.push([{ text: "Total", options: totRow }, ...[num(Pt), num(Jt), Pt ? pct(Jt / Pt, 2) : "–", "", Ct ? num(Ct) : "–"].map((v) => ({ text: v, options: { ...totRow, align: "right" } }))]);
+        s.addTable(rt, tOpts({ w: 7.3, colW: [1.35, 1.35, 1.2, 1.1, 0.9, 1.4], rowH: 0.375, fontSize: 11.5 }));
+        const r12 = MSHORT.map((_, m) => R.find((r) => r.m === m));
+        s.addChart(pres.charts.BAR, [{ name: "Rejection %", labels: MSHORT, values: r12.map((r) => (r ? +(r.pct * 100).toFixed(2) : 0)) }], { ...cb, x: 8.15, y: TOP, w: 4.58, h: 5.3, barDir: "col", barGapWidthPct: 35, chartColors: [HEX.accent1], showValue: true, dataLabelFormatCode: '0.00"%";;;', dataLabelFontSize: 8, catAxisLabelFontSize: 9, dataLabelPosition: "outEnd", valAxisLabelFormatCode: '0.0"%"', valAxisMinVal: 0, showLegend: false, objectName: "Rejection by month chart" });
+      }
+    }
+
     // Challenges
     pres.addSection({ title: "Operations" });
     s = content("Operations", "Operations", "Key challenges");
@@ -1063,6 +1175,6 @@
     return { pres, fileName };
   }
 
-  const api = { readXlsx, extract, buildDeck, MONTHS };
+  const api = { readXlsx, extract, buildDeck, arrangeDeck, FIN_PLAN, MONTHS };
   if (typeof module !== "undefined" && module.exports) module.exports = api; else root.ReportCore = api;
 })(typeof window !== "undefined" ? window : globalThis);

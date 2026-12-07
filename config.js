@@ -9,3 +9,6 @@ window.FIREBASE_CONFIG = {
   messagingSenderId: "891697020695",
   appId: "1:891697020695:web:8f4045258a6d49aa3b8152"
 };
+
+// Administrator: can change Settings and Past months, create departments and give people access.
+window.ADMIN_EMAILS = ["mehedi@salektextile.com"];

@@ -1,11 +1,37 @@
 {
   "rules": {
-    "fin": {
+    "roles": {
       ".read": "auth != null",
-      "days":    { "$day":   { ".write": "auth != null" } },
-      "months":  { "$month": { ".write": "auth != null" } },
-      "config":  { ".write": "auth != null && auth.token.email == 'YOUR-EMAIL@example.com'" },
-      "history": { ".write": "auth != null && auth.token.email == 'YOUR-EMAIL@example.com'" }
+      ".write": "auth != null && auth.token.email == 'mehedi@salektextile.com'"
+    },
+    "$dept": {
+      ".read": "auth != null",
+      "days": {
+        "$day": {
+          ".write": "auth != null && (auth.token.email == 'mehedi@salektextile.com' || root.child('roles').child(auth.token.email.replace('.', ',')).child($dept).val() == true) && !root.child($dept).child('locks').child($day).exists()"
+        }
+      },
+      "months": {
+        "$month": {
+          ".write": "auth != null && (auth.token.email == 'mehedi@salektextile.com' || root.child('roles').child(auth.token.email.replace('.', ',')).child($dept).val() == true) && !root.child($dept).child('locks').child($month).exists()"
+        }
+      },
+      "log": {
+        "$key": {
+          "$ts": {
+            ".write": "auth != null && (auth.token.email == 'mehedi@salektextile.com' || root.child('roles').child(auth.token.email.replace('.', ',')).child($dept).val() == true) && !data.exists()"
+          }
+        }
+      },
+      "locks": {
+        ".write": "auth != null && auth.token.email == 'mehedi@salektextile.com'"
+      },
+      "config": {
+        ".write": "auth != null && auth.token.email == 'mehedi@salektextile.com'"
+      },
+      "history": {
+        ".write": "auth != null && auth.token.email == 'mehedi@salektextile.com'"
+      }
     }
   }
 }

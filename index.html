@@ -4,13 +4,13 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#14213D">
-<title>Finishing Production – Salek Textile</title>
+<title>Production Reports – Salek Textile</title>
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
 <header class="top">
-  <div class="brand"><span class="dot"></span><div><b>Finishing Production</b><small id="company">Salek Textile Limited (Fabric Unit)</small></div></div>
-  <div class="who"><span id="who"></span><button id="logout" class="link" hidden>Sign out</button></div>
+  <div class="brand"><span class="dot"></span><div><b>Production Reports</b><small id="company">Salek Textile Limited (Fabric Unit)</small></div></div>
+  <div class="who"><select id="deptsel" class="deptsel" hidden aria-label="Department"></select><span id="who"></span><button id="logout" class="link" hidden>Sign out</button></div>
 </header>
 
 <section id="login" class="page" hidden>
@@ -27,6 +27,7 @@
 <nav id="tabs" class="tabs" hidden>
   <button data-tab="daily" class="on">Daily entry</button>
   <button data-tab="month">Month</button>
+  <button data-tab="history" hidden>Past months</button>
   <button data-tab="report">Report</button>
   <button data-tab="settings">Settings</button>
 </nav>
@@ -37,9 +38,12 @@
     <div class="bar">
       <label class="inline">Date <input id="ddate" type="date"></label>
       <span id="dstatus" class="pill"></span>
+      <button id="dhist" class="small" type="button">History</button>
     </div>
+    <p id="dlock" class="lockline" hidden></p>
+    <p id="dnote" class="note"></p>
     <div id="dform"></div>
-    <div class="savebar"><span id="dmsg" class="muted"></span><button id="dsave" class="primary">Save day</button></div>
+    <div class="savebar"><span id="dmsg" class="muted"></span><button id="dsave" class="primary">Review and save</button></div>
   </section>
 
   <!-- MONTH -->
@@ -47,7 +51,16 @@
     <div class="bar"><label class="inline">Month <input id="mmonth" type="month"></label></div>
     <div class="card"><h2>Days entered</h2><div id="mdays" class="scroll"></div></div>
     <div id="mform"></div>
-    <div class="savebar"><span id="mmsg" class="muted"></span><button id="msave" class="primary">Save month items</button></div>
+    <div class="savebar"><span id="mmsg" class="muted"></span><button id="msave" class="primary">Review and save month items</button></div>
+    <div class="card"><h2>Month check and final submit</h2><div id="mcheck"><p class="muted">Pick a month.</p></div></div>
+  </section>
+
+  <!-- PAST MONTHS -->
+  <section id="history" class="page" hidden>
+    <p class="muted">Monthly totals for months that were not entered day by day (for example Jan–Nov 2026, or last year for the 12-month chart). The report uses them for the trend, year-to-date and comparison slides.</p>
+    <div class="bar"><label class="inline">Month <input id="hmonth" type="month"></label></div>
+    <div id="hform"></div>
+    <div class="savebar"><span id="hmsg" class="muted"></span><button id="hsave" class="primary">Save month totals</button></div>
   </section>
 
   <!-- REPORT -->
@@ -83,6 +96,7 @@
 <script src="config.js"></script>
 <script src="core.js"></script>
 <script src="book.js"></script>
+<script src="depts.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

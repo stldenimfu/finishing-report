@@ -177,6 +177,7 @@
     }
 
     writeModules(put, state, y, mi, md, cur, M, U);
+    if (A.length) writeLossSheets(put, state, y, mi, md, cur, M);
 
     // Key challenges
     put("Key Challenges", 4, 2, "Challenge");
@@ -248,6 +249,49 @@
       put("Spare Parts", q, 1, "Total");
       put("Spare Parts Monthly", 4, 1, "Month"); put("Spare Parts Monthly", 4, 2, `Spare parts cost (${C.spareCurrency || "BDT"})`);
       for (let i = 0; i < 12; i++) { put("Spare Parts Monthly", 5 + i, 1, MONTHS[i]); if (i < mi) { const r = monRec(state, y, i), h = histRec(state, y, i); const v = r && r.spares ? sum(r.spares.map((it) => num(it.qty) * num(it.price))) : h && has(h.spares) ? num(h.spares) : null; if (v !== null) put("Spare Parts Monthly", 5 + i, 2, v); } }
+    }
+  }
+
+  // ---------- Finishing: loss inputs, processing chemical cost and rejection by month ----------
+  function writeLossSheets(put, state, y, mi, md, cur, M) {
+    const C = state.config, mon = monRec(state, y, mi) || {}, P = C.processes || [];
+    const price = num(mon.price) || num(C.lossPrice);
+    put("Loss Inputs", 3, 1, "Item"); put("Loss Inputs", 3, 2, "Value");
+    const li = [["Fabric price (USD/yd)", price || null], ["Hourly production – finishing machines (yds/h)", num(C.lossRateFin) || null], ["Hourly production – Desize machine (yds/h)", num(C.lossRateDesize) || null]];
+    const stopM = M.concat((C.procMachines || []).filter((m) => !/stenter/i.test(m)));
+    stopM.forEach((m) => { const v = cur.days.map(({ r }) => g(r.stops, m)).filter((x) => has(x)); li.push([`Breakdown stops – ${m}`, v.length ? sum(v.map(num)) : null]); });
+    li.forEach(([l, v], i) => { put("Loss Inputs", 4 + i, 1, l); if (v !== null) put("Loss Inputs", 4 + i, 2, v); });
+    // processing chemical cost by month
+    const areas = (C.chemAreas || []).filter((a) => !/stenter/i.test(a.name));
+    const order = ["Sanforizing", "Desizing", "Over Dyeing", "RFD", "Mercerizing"];
+    areas.sort((a, b) => order.findIndex((o) => a.name.startsWith(o)) - order.findIndex((o) => b.name.startsWith(o)));
+    put("Chemical Cost Monthly", 4, 1, "Month");
+    areas.forEach((a, k) => { put("Chemical Cost Monthly", 4, 2 + 2 * k, `${a.name} (USD)`); put("Chemical Cost Monthly", 4, 3 + 2 * k, `${a.name} (yds)`); });
+    const priceOf = (ch) => num(g(C.prices, ch));
+    for (let i = 0; i < 12; i++) {
+      put("Chemical Cost Monthly", 5 + i, 1, MONTHS[i]);
+      if (i > mi) continue;
+      const x = i === mi ? cur : md[i], h = histRec(state, y, i);
+      areas.forEach((a, k) => {
+        let cost = null, yds = null;
+        if (x && !x.fromHistory) {
+          const ai = C.chemAreas.indexOf(a); cost = sum(a.chems.map((ch, ci) => x.chem[ai][ci] * priceOf(ch)));
+          yds = a.prod === "finishing" ? x.total : num(x.proc[P.findIndex((p) => p.name === a.prod)]);
+        } else if (h && h.procCost) { const e = g(h.procCost, a.name); if (e) { cost = has(e.cost) ? num(e.cost) : null; yds = has(e.yds) ? num(e.yds) : null; } if (yds === null && a.prod === "finishing" && x) yds = x.total; }
+        if (cost !== null) put("Chemical Cost Monthly", 5 + i, 2 + 2 * k, cost);
+        if (yds !== null) put("Chemical Cost Monthly", 5 + i, 3 + 2 * k, yds);
+      });
+    }
+    // rejection by month
+    ["Month", "Production (yds)", "Rejected (yds)", "Rejection %", "Fabric price (USD/yd)"].forEach((t, k) => put("Rejection Monthly", 4, 1 + k, t));
+    for (let i = 0; i < 12; i++) {
+      put("Rejection Monthly", 5 + i, 1, MONTHS[i]);
+      if (i > mi) continue;
+      const x = i === mi ? cur : md[i], r = monRec(state, y, i) || {}, h = histRec(state, y, i) || {};
+      const rej = has(r.rejFin) ? num(r.rejFin) : has(h.rejFin) ? num(h.rejFin) : null, pc = has(h.rejPct) ? num(h.rejPct) : null, pr = has(r.price) ? num(r.price) : has(h.price) ? num(h.price) : null;
+      if (x) put("Rejection Monthly", 5 + i, 2, x.total);
+      if (rej !== null) put("Rejection Monthly", 5 + i, 3, rej); else if (pc !== null) put("Rejection Monthly", 5 + i, 4, pc);
+      if (pr !== null) put("Rejection Monthly", 5 + i, 5, pr);
     }
   }
 
@@ -368,7 +412,7 @@
     rels = rels.replace("</Relationships>", `<Relationship Id="rId901" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="../media/cover_poster.${posterExt}"/><Relationship Id="rId902" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/video" Target="../media/cover_video.mp4"/><Relationship Id="rId903" Type="http://schemas.microsoft.com/office/2007/relationships/media" Target="../media/cover_video.mp4"/></Relationships>`);
     zip.file(rp, rels);
     let sx = await zip.file("ppt/slides/slide1.xml").async("string");
-    const pic = `<p:pic><p:nvPicPr><p:cNvPr id="900" name="Cover video" descr="Denim fabric running through the finishing machine"><a:hlinkClick r:id="" action="ppaction://media"/></p:cNvPr><p:cNvPicPr><a:picLocks noChangeAspect="1"/></p:cNvPicPr><p:nvPr><a:videoFile r:link="rId902"/><p:extLst><p:ext uri="{DAA4B4D4-6D71-4841-9C94-3DA4C5A9E1F8}"><p14:media xmlns:p14="http://schemas.microsoft.com/office/powerpoint/2010/main" r:embed="rId903"/></p:ext></p:extLst></p:nvPr></p:nvPicPr><p:blipFill><a:blip r:embed="rId901"/><a:srcRect/><a:stretch><a:fillRect/></a:stretch></p:blipFill><p:spPr><a:xfrm><a:off x="7406640" y="0"/><a:ext cx="4785055" cy="6858000"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></p:spPr></p:pic>`;
+    const pic = `<p:pic><p:nvPicPr><p:cNvPr id="900" name="Cover video" descr="Denim fabric running through the finishing machine"><a:hlinkClick r:id="" action="ppaction://media"/></p:cNvPr><p:cNvPicPr><a:picLocks noChangeAspect="1"/></p:cNvPicPr><p:nvPr><a:videoFile r:link="rId902"/><p:extLst><p:ext uri="{DAA4B4D4-6D71-4841-9C94-3DE7FCFB9230}"><p14:media xmlns:p14="http://schemas.microsoft.com/office/powerpoint/2010/main" r:embed="rId903"/></p:ext></p:extLst></p:nvPr></p:nvPicPr><p:blipFill><a:blip r:embed="rId901"/><a:srcRect/><a:stretch><a:fillRect/></a:stretch></p:blipFill><p:spPr><a:xfrm><a:off x="7406640" y="0"/><a:ext cx="4785055" cy="6858000"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></p:spPr></p:pic>`;
     sx = sx.replace("</p:grpSpPr>", "</p:grpSpPr>" + pic);
     const timing = `<p:timing><p:tnLst><p:par><p:cTn id="1" dur="indefinite" restart="never" nodeType="tmRoot"><p:childTnLst><p:seq concurrent="1" nextAc="seek"><p:cTn id="2" dur="indefinite" nodeType="mainSeq"><p:childTnLst><p:par><p:cTn id="3" fill="hold"><p:stCondLst><p:cond delay="indefinite"/><p:cond evt="onBegin" delay="0"><p:tn val="2"/></p:cond></p:stCondLst><p:childTnLst><p:par><p:cTn id="4" fill="hold"><p:stCondLst><p:cond delay="0"/></p:stCondLst><p:childTnLst><p:par><p:cTn id="5" presetID="1" presetClass="mediacall" presetSubtype="0" fill="hold" nodeType="afterEffect"><p:stCondLst><p:cond delay="0"/></p:stCondLst><p:childTnLst><p:cmd type="call" cmd="playFrom(0.0)"><p:cBhvr><p:cTn id="6" dur="indefinite" fill="hold"/><p:tgtEl><p:spTgt spid="900"/></p:tgtEl></p:cBhvr></p:cmd></p:childTnLst></p:cTn></p:par></p:childTnLst></p:cTn></p:par></p:childTnLst></p:cTn></p:par></p:childTnLst></p:cTn><p:prevCondLst><p:cond evt="onPrev" delay="0"><p:tgtEl><p:sldTgt/></p:tgtEl></p:cond></p:prevCondLst><p:nextCondLst><p:cond evt="onNext" delay="0"><p:tgtEl><p:sldTgt/></p:tgtEl></p:cond></p:nextCondLst></p:seq><p:video><p:cMediaNode vol="80000" mute="1"><p:cTn id="7" repeatCount="indefinite" fill="hold" display="0"><p:stCondLst><p:cond delay="indefinite"/></p:stCondLst></p:cTn><p:tgtEl><p:spTgt spid="900"/></p:tgtEl></p:cMediaNode></p:video></p:childTnLst></p:cTn></p:par></p:tnLst></p:timing>`;
     sx = sx.replace(/<p:timing>[\s\S]*?<\/p:timing>/, "").replace("</p:clrMapOvr>", "</p:clrMapOvr>" + timing);
@@ -380,6 +424,6 @@
     return out.generateAsync({ type: "uint8array", compression: "DEFLATE", compressionOptions: { level: 6 }, mimeType: "application/vnd.openxmlformats-officedocument.presentationml.presentation" });
   }
 
-  const api = { addCoverVideo, MONTHS, MSHORT, sk, num, has, ymKey, dayKey, daysIn, monthData, makeBook, toXlsx, SHEET_ORDER: ["Setup", "Summary", "Daily", "Month Downtime", "Monthly Production", "Monthly Downtime", "Yearly Overview", "Last 12 Months", "Processing Daily", "Processing", "Chemicals", "Chemicals Monthly", "Key Challenges"] };
+  const api = { addCoverVideo, MONTHS, MSHORT, sk, num, has, ymKey, dayKey, daysIn, monthData, makeBook, toXlsx, SHEET_ORDER: ["Setup", "Summary", "Daily", "Month Downtime", "Monthly Production", "Monthly Downtime", "Yearly Overview", "Last 12 Months", "Processing Daily", "Processing", "Chemicals", "Chemicals Monthly", "Loss Inputs", "Chemical Cost Monthly", "Rejection Monthly", "Key Challenges"] };
   if (typeof module !== "undefined" && module.exports) module.exports = api; else root.FinBook = api;
 })(typeof window !== "undefined" ? window : globalThis);
