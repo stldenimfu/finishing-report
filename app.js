@@ -100,6 +100,7 @@
   const prevOrThisMonth = () => { const t = new Date(); if (t.getDate() <= 5) t.setMonth(t.getMonth() - 1); return `${t.getFullYear()}-${pad(t.getMonth() + 1)}`; };
 
   $("lbtn").onclick = async () => { $("lerr").textContent = ""; try { await Store.signIn($("lemail").value.trim(), $("lpass").value); } catch (e) { $("lerr").textContent = /password|credential|user/i.test(e.code || e.message) ? "Wrong email or password." : e.message; } };
+  $("lshow").onclick = () => { const p = $("lpass"), show = p.type === "password"; p.type = show ? "text" : "password"; $("lshow").textContent = show ? "Hide" : "Show"; $("lshow").setAttribute("aria-label", show ? "Hide password" : "Show password"); p.focus(); };
   $("lpass").onkeydown = (e) => { if (e.key === "Enter") $("lbtn").click(); };
   $("logout").onclick = () => Store.signOut();
 
